@@ -214,3 +214,5 @@ make
 ---
 
 **SSRJKK** — [GitHub](https://github.com/ssrjkk) · [Telegram](https://t.me/ssrjkk) · [Projects hub](https://ssrjkk.github.io/) · [Bot catalogue](https://t.me/ssrjkk_bot)
+
+**Made by [ssrjkk](https://github.com/ssrjkk).**

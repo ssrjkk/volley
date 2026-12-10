@@ -210,3 +210,5 @@ mkdir build && cd build
 cmake ..
 make
 ```
+
+**Сделано [ssrjkk](https://github.com/ssrjkk).**
