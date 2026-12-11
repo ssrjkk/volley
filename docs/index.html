@@ -464,6 +464,7 @@ footer a:hover{color:var(--ink);text-decoration:underline;text-underline-offset:
 cd volley</pre>
     <div class="cta-row">
       <button class="btn-copy" type="button" data-copy="git clone https://github.com/ssrjkk/volley.git&#10;cd volley">Скопировать</button>
+      <span class="sr-only" id="copy-status" role="status"></span>
       <a class="btn btn-ink" href="https://github.com/ssrjkk/volley#readme">Смотреть на GitHub →</a>
       <a class="btn btn-ghost" href="https://github.com/ssrjkk/volley#readme">Документация</a>
       <p class="note">Дальше — README в репозитории.</p>
@@ -497,23 +498,38 @@ cd volley</pre>
   if(reel){reel.addEventListener('scroll',upd,{passive:true});window.addEventListener('resize',upd);upd();}
 
   /* Копирование команд запуска */
+  var copyStatus=document.getElementById('copy-status');
   document.querySelectorAll('[data-copy]').forEach(function(btn){
+    var label=btn.textContent,resetTimer,copying=false;
     btn.addEventListener('click',function(){
+      if(copying)return;
+      copying=true;
+      clearTimeout(resetTimer);
+      copyStatus.textContent='';
       var text=btn.getAttribute('data-copy');
-      function done(){
-        var old=btn.textContent;
-        btn.textContent='Скопировано';btn.disabled=true;
-        setTimeout(function(){btn.textContent=old;btn.disabled=false;},1600);
+      function finish(copied){
+        copying=false;
+        btn.textContent=copied?'Скопировано':'Не скопировано';
+        copyStatus.textContent=copied?'Команды скопированы.':'Не удалось скопировать команды. Выделите их и скопируйте вручную.';
+        resetTimer=setTimeout(function(){btn.textContent=label;},2200);
       }
       function fallback(){
+        var restoreFocus=document.activeElement===btn;
         var ta=document.createElement('textarea');
         ta.value=text;ta.style.position='fixed';ta.style.opacity='0';
-        document.body.appendChild(ta);ta.select();
-        try{document.execCommand('copy');done();}catch(e){}
-        document.body.removeChild(ta);
+        document.body.appendChild(ta);
+        var copied=false;
+        try{
+          ta.select();
+          copied=document.execCommand('copy');
+        }catch(e){}finally{
+          document.body.removeChild(ta);
+          if(restoreFocus)btn.focus({preventScroll:true});
+        }
+        finish(copied);
       }
       if(navigator.clipboard&&navigator.clipboard.writeText){
-        navigator.clipboard.writeText(text).then(done,fallback);
+        navigator.clipboard.writeText(text).then(function(){finish(true);},fallback);
       }else{fallback();}
     });
   });
