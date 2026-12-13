@@ -35,8 +35,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libboost-system1.83.0 libssl3t64 \
     && rm -rf /var/lib/apt/lists/*
 
-# Create non-root user
-RUN useradd -m -u 1000 volley && \
+# Ubuntu 24.04 ships uid 1000. Preserve the uid expected by Helm.
+RUN if id ubuntu >/dev/null 2>&1; then \
+        usermod -l volley -d /home/volley -m ubuntu && groupmod -n volley ubuntu; \
+    else useradd -m -u 1000 volley; fi && \
     mkdir -p /var/log/volley && \
     chown -R volley:volley /var/log/volley
 

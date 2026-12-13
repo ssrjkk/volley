@@ -611,8 +611,7 @@ jobs:
         run: |
           docker build -f deploy/docker/Dockerfile -t volley:ci .
           docker run --rm --network none volley:ci --help
-          docker run --rm --network none --entrypoint sh volley:ci -ec 'test "$(id -u)" != 0'
-
+          docker run --rm --network none --entrypoint sh volley:ci -ec 'test "$(id -u)" = 1000'
 
   lint:
     name: Lint
