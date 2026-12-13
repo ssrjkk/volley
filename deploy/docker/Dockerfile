@@ -6,52 +6,23 @@ FROM ubuntu:24.04 AS builder
 ARG DEBIAN_FRONTEND=noninteractive
 ENV TZ=Etc/UTC
 
-# Install build dependencies
-RUN apt-get update && apt-get install -y \
-    build-essential \
-    cmake \
-    ninja-build \
-    gcc-13 \
-    g++-13 \
-    libboost-all-dev \
-    libssl-dev \
-    libyaml-cpp-dev \
-    git \
-    wget \
-    python3 \
-    python3-pip \
+# Use the same system dependencies as the Ubuntu CI build.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    cmake ninja-build g++-13 libboost-system-dev libssl-dev \
+    libyaml-cpp-dev nlohmann-json3-dev \
     && rm -rf /var/lib/apt/lists/*
 
-# Set compiler
-ENV CC=gcc-13
-ENV CXX=g++-13
-
-# Install Conan for dependency management
-RUN pip3 install conan==2.0.14
-
-# Create conan default profile
-RUN conan profile detect
-
-# Copy source code
 WORKDIR /build
 COPY . .
-
-# Install C++ dependencies via Conan
-RUN conan install . --output-folder=. --build=missing \
-    -s build_type=Release
-
-# Configure and build
+ARG BUILD_JOBS=2
 RUN cmake -B build-release -G Ninja \
+    -DCMAKE_CXX_COMPILER=g++-13 \
     -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_TOOLCHAIN_FILE=conan_toolchain.cmake \
     -DVOLLEY_BUILD_PYTHON=OFF \
     -DVOLLEY_BUILD_TESTS=OFF \
-    -DCMAKE_INSTALL_PREFIX=/install
-
-RUN cmake --build build-release --config Release -j$(nproc)
-
-# Install to staging directory
-RUN cmake --install build-release
+    -DCMAKE_INSTALL_PREFIX=/install \
+    && cmake --build build-release --parallel "$BUILD_JOBS" \
+    && cmake --install build-release
 
 # Stage 2: Runtime image (minimal)
 FROM ubuntu:24.04 AS runtime
@@ -59,14 +30,9 @@ FROM ubuntu:24.04 AS runtime
 ARG DEBIAN_FRONTEND=noninteractive
 
 # Install only runtime dependencies
-RUN apt-get update && apt-get install -y \
-    ca-certificates \
-    curl \
-    libstdc++6 \
-    libgcc-s1 \
-    libyaml-cpp-dev \
-    libboost-system-dev \
-    && apt-get install -y libssl3t64 || apt-get install -y libssl3 \
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl libstdc++6 libgcc-s1 libyaml-cpp0.8 \
+    libboost-system1.83.0 libssl3t64 \
     && rm -rf /var/lib/apt/lists/*
 
 # Create non-root user
@@ -76,10 +42,6 @@ RUN useradd -m -u 1000 volley && \
 
 # Copy binaries from builder
 COPY --from=builder /install/bin/* /usr/local/bin/
-COPY --from=builder /install/lib/* /usr/local/lib/
-
-# Update library cache
-RUN ldconfig
 
 # Copy default configs
 COPY scenarios /etc/volley/scenarios
@@ -102,6 +64,5 @@ CMD ["--help"]
 LABEL org.opencontainers.image.title="volley" \
       org.opencontainers.image.description="C++20 Load Testing Platform" \
       org.opencontainers.image.authors="volley contributors" \
-      org.opencontainers.image.source="https://github.com/ssrjkk/cppload-workflow" \
-      org.opencontainers.image.version="1.0.0" \
+      org.opencontainers.image.source="https://github.com/ssrjkk/volley" \
       org.opencontainers.image.licenses="Apache-2.0"

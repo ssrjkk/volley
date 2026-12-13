@@ -601,6 +601,19 @@ jobs:
           fi
           echo "Volley exit=$rc (expected 0: SLA passed)"
 
+  image:
+    name: Docker CLI smoke test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build and smoke-test the runtime image
+        run: |
+          docker build -f deploy/docker/Dockerfile -t volley:ci .
+          docker run --rm --network none volley:ci --help
+          docker run --rm --network none --entrypoint sh volley:ci -ec 'test "$(id -u)" != 0'
+
+
   lint:
     name: Lint
     runs-on: ubuntu-24.04
@@ -651,14 +664,6 @@ jobs:
           helm lint deploy/kubernetes/helm/ --set image.tag=latest --set metrics.serviceMonitor.enabled=false
           helm template test-release deploy/kubernetes/helm/ --set image.tag=latest --set metrics.serviceMonitor.enabled=false > /dev/null
           echo "Helm lint passed"
-
-      - name: Validate Dockerfile
-        run: |
-          set -e
-          test -f deploy/docker/Dockerfile
-          grep -q '^[^#]*FROM' deploy/docker/Dockerfile
-          grep -q 'USER' deploy/docker/Dockerfile || echo "::warning::Dockerfile has no USER instruction"
-          echo "Dockerfile validation passed"
 
       - name: Generate compile_commands.json
         run: |
