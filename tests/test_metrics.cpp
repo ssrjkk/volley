@@ -45,10 +45,11 @@ TEST(MetricsCollectorTest, Percentiles) {
     }
     
     auto m = collector.snapshot();
-    // p95: index = 20 * 0.95 = 19 → sorted[19] = 2000
-    EXPECT_EQ(m.p95_latency_us, 2000ull);
-    // p99: index = 20 * 0.99 = 19 → sorted[19] = 2000
+    // Nearest-rank p95 is the 19th sample, p99 is the 20th.
+    EXPECT_EQ(m.p95_latency_us, 1900ull);
     EXPECT_EQ(m.p99_latency_us, 2000ull);
+    EXPECT_EQ(m.p95_latency_us, collector.percentile(0.95));
+    EXPECT_EQ(m.p99_latency_us, collector.percentile(0.99));
 }
 
 TEST(MetricsCollectorTest, PercentilesSingleValue) {
@@ -125,10 +126,9 @@ TEST(MetricsCollectorTest, ArbitraryPercentile) {
     }
     EXPECT_EQ(collector.percentile(0.0), 1u);
     EXPECT_EQ(collector.percentile(1.0), 100u);
-    EXPECT_GE(collector.percentile(0.5), 49u);
-    EXPECT_LE(collector.percentile(0.5), 51u);
-    EXPECT_GE(collector.percentile(0.95), 94u);
-    EXPECT_LE(collector.percentile(0.95), 96u);
+    EXPECT_EQ(collector.percentile(0.5), 50u);
+    EXPECT_EQ(collector.percentile(0.95), 95u);
+    EXPECT_EQ(collector.percentile(0.99), 99u);
 }
 
 TEST(MetricsCollectorTest, PercentileEmpty) {

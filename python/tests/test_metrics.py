@@ -29,8 +29,8 @@ class TestMetricsCollector:
         m = MetricsCollector()
         for i in range(1, 101):
             m.record_request(200, i * 10)
-        assert m.p95_latency_us == 960
-        assert m.p99_latency_us == 1000
+        assert m.p95_latency_us == 950
+        assert m.p99_latency_us == 990
 
     def test_empty_snapshot(self) -> None:
         m = MetricsCollector()

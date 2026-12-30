@@ -6,8 +6,6 @@
 namespace cppload::metrics {
 
 namespace {
-    constexpr double kP95 = 0.95;
-    constexpr double kP99 = 0.99;
     constexpr double kMinElapsedSeconds = 0.001;
     // Upper bound on samples copied out of the ring per snapshot. Snapshot()
     // is called on a timer (e.g. Prometheus, results), so the hit cost must
@@ -123,10 +121,9 @@ RequestMetrics MetricsCollector::snapshot() const {
         // Nth_element partitions instead of fully sorting: for latency
         // histograms we only need two order statistics, and the first pass
         // also bounds the second (p95 index lies inside [0, p99_idx)).
-        auto p95_idx = static_cast<std::ptrdiff_t>(sorted.size() * kP95);
-        auto p99_idx = static_cast<std::ptrdiff_t>(sorted.size() * kP99);
-        p95_idx = std::min(p95_idx, static_cast<std::ptrdiff_t>(sorted.size()) - 1);
-        p99_idx = std::min(p99_idx, static_cast<std::ptrdiff_t>(sorted.size()) - 1);
+        // Nearest-rank definition, matching the sharded and Python collectors.
+        auto p95_idx = static_cast<std::ptrdiff_t>((sorted.size() * 95 + 99) / 100 - 1);
+        auto p99_idx = static_cast<std::ptrdiff_t>((sorted.size() * 99 + 99) / 100 - 1);
         if (p99_idx > p95_idx) {
             std::nth_element(sorted.begin(), sorted.begin() + p99_idx, sorted.end());
             std::nth_element(sorted.begin(), sorted.begin() + p95_idx,
@@ -191,8 +188,9 @@ uint64_t MetricsCollector::percentile(double p) const {
 
     auto samples = collect_ring_samples();
     if (samples.empty()) return 0;
-    auto idx = static_cast<std::ptrdiff_t>(samples.size() * p);
-    idx = std::min(idx, static_cast<std::ptrdiff_t>(samples.size()) - 1);
+    // p == 0 is the minimum; otherwise use the one-based nearest rank.
+    auto idx = static_cast<std::ptrdiff_t>(std::ceil(samples.size() * p)) - 1;
+    idx = std::clamp(idx, std::ptrdiff_t{0}, static_cast<std::ptrdiff_t>(samples.size()) - 1);
     std::nth_element(samples.begin(), samples.begin() + idx, samples.end());
     return static_cast<uint64_t>(samples[static_cast<size_t>(idx)]);
 }

@@ -67,8 +67,9 @@ class TestMetricsCollectorEdgeCases:
             collector.record_request(200, i * 1000)
 
         p95 = collector.p95_latency_us
-        # 95th percentile should be around 95000
-        assert p95 >= 94000 and p95 <= 96000
+        # Nearest rank agrees with the native sharded collector.
+        assert p95 == 95000
+        assert collector.snapshot()["p95_latency_us"] == p95
 
     def test_p99_multiple_values(self) -> None:
         """Test P99 with multiple values."""
@@ -79,8 +80,9 @@ class TestMetricsCollectorEdgeCases:
             collector.record_request(200, i * 1000)
 
         p99 = collector.p99_latency_us
-        # 99th percentile should be around 99000
-        assert p99 >= 98000 and p99 <= 100000
+        # Nearest rank agrees with the native sharded collector.
+        assert p99 == 99000
+        assert collector.snapshot()["p99_latency_us"] == p99
 
     def test_snapshot_empty(self) -> None:
         """Test snapshot with no data."""

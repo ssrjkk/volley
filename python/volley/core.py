@@ -121,7 +121,7 @@ class MetricsSnapshot(TypedDict):
 
 
 class MetricsCollector:
-    """Thread-safe full-run aggregates and bounded recent-sample percentiles."""
+    """Thread-safe aggregates and bounded nearest-rank recent-sample percentiles."""
 
     def __init__(self) -> None:
         self._total_requests = 0
@@ -178,8 +178,8 @@ class MetricsCollector:
             if not self._latencies:
                 return 0
             sorted_lats = sorted(self._latencies)
-            idx = int(len(sorted_lats) * 0.95)
-            return sorted_lats[min(idx, len(sorted_lats) - 1)]
+            idx = (len(sorted_lats) * 95 + 99) // 100 - 1
+            return sorted_lats[idx]
 
     @property
     def p99_latency_us(self) -> int:
@@ -187,23 +187,15 @@ class MetricsCollector:
             if not self._latencies:
                 return 0
             sorted_lats = sorted(self._latencies)
-            idx = int(len(sorted_lats) * 0.99)
-            return sorted_lats[min(idx, len(sorted_lats) - 1)]
+            idx = (len(sorted_lats) * 99 + 99) // 100 - 1
+            return sorted_lats[idx]
 
     def snapshot(self) -> MetricsSnapshot:
         with self._lock:
             sorted_lats = sorted(self._latencies)
             elapsed = time.perf_counter() - self._start_time
-            p95 = (
-                sorted_lats[min(int(len(sorted_lats) * 0.95), len(sorted_lats) - 1)]
-                if sorted_lats
-                else 0
-            )
-            p99 = (
-                sorted_lats[min(int(len(sorted_lats) * 0.99), len(sorted_lats) - 1)]
-                if sorted_lats
-                else 0
-            )
+            p95 = sorted_lats[(len(sorted_lats) * 95 + 99) // 100 - 1] if sorted_lats else 0
+            p99 = sorted_lats[(len(sorted_lats) * 99 + 99) // 100 - 1] if sorted_lats else 0
             rps = self._total_requests / elapsed if elapsed >= 0.001 else 0.0
             error_rate = (
                 self._failed_requests / self._total_requests * 100.0
