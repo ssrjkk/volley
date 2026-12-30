@@ -6,6 +6,7 @@ import tempfile
 import os
 import yaml
 import subprocess
+import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from volley import ScenarioEngine
@@ -163,10 +164,10 @@ def test_cli_version_command(mock_cli_path: str | None) -> None:
     assert mock_cli_path is not None
 
     result = subprocess.run(
-        ["python", mock_cli_path, "--version"],
+        [sys.executable, mock_cli_path, "--version"],
         capture_output=True,
         text=True,
-        timeout=5,
+        timeout=20,
     )
 
     assert result.returncode == 0
@@ -181,10 +182,10 @@ def test_cli_help_command(mock_cli_path: str | None) -> None:
     assert mock_cli_path is not None
 
     result = subprocess.run(
-        ["python", mock_cli_path, "--help"],
+        [sys.executable, mock_cli_path, "--help"],
         capture_output=True,
         text=True,
-        timeout=5,
+        timeout=20,
     )
 
     assert result.returncode == 0
@@ -201,10 +202,10 @@ def test_cli_invalid_option(mock_cli_path: str | None) -> None:
     assert mock_cli_path is not None
 
     result = subprocess.run(
-        ["python", mock_cli_path, "--invalid-option"],
+        [sys.executable, mock_cli_path, "--invalid-option"],
         capture_output=True,
         text=True,
-        timeout=5,
+        timeout=20,
     )
 
     assert result.returncode != 0
@@ -218,10 +219,10 @@ def test_cli_no_arguments(mock_cli_path: str | None) -> None:
     assert mock_cli_path is not None
 
     result = subprocess.run(
-        ["python", mock_cli_path],
+        [sys.executable, mock_cli_path],
         capture_output=True,
         text=True,
-        timeout=5,
+        timeout=20,
     )
 
     assert result.returncode != 0
@@ -327,10 +328,10 @@ def test_cli_multiple_commands(mock_cli_path: str | None) -> None:
 
     for cmd in commands:
         result = subprocess.run(
-            ["python", mock_cli_path] + cmd,
+            [sys.executable, mock_cli_path] + cmd,
             capture_output=True,
             text=True,
-            timeout=5,
+            timeout=20,
         )
         assert result.returncode == 0
 

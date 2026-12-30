@@ -2,6 +2,7 @@
 """Core Python SDK for volley"""
 
 import os
+import math
 import yaml
 import subprocess
 import json
@@ -232,10 +233,12 @@ class TokenBucket:
     """Thread-safe token bucket rate limiter."""
 
     def __init__(self, rate: float, burst: float = 0):
-        if rate <= 0:
-            raise ValueError("TokenBucket: rate must be > 0")
+        if not math.isfinite(rate) or rate <= 0:
+            raise ValueError("TokenBucket: rate must be finite and > 0")
+        if not math.isfinite(burst) or (burst != 0 and burst < 1):
+            raise ValueError("TokenBucket: explicit burst must be finite and >= 1")
         self.rate = rate
-        self.burst = burst if burst > 0 else rate
+        self.burst = burst if burst > 0 else max(rate, 1.0)
         self.tokens = self.burst
         self.last_refill = time.monotonic()
         self._lock = threading.Lock()
@@ -290,22 +293,29 @@ class HttpClient:
         start = time.time()
         try:
             response = urllib.request.urlopen(r, timeout=self.timeout_ms / 1000)
-            body = response.read()
-            latency = int((time.time() - start) * 1_000_000)
-            return {
-                "status_code": response.status,
-                "body": body.decode(),
-                "headers": dict(response.headers),
-                "latency_us": latency,
-            }
+            try:
+                body = response.read()
+                latency = int((time.time() - start) * 1_000_000)
+                return {
+                    "status_code": response.status,
+                    "body": body.decode(errors="replace"),
+                    "headers": dict(response.headers),
+                    "latency_us": latency,
+                }
+            finally:
+                response.close()
         except urllib.error.HTTPError as e:
-            latency = int((time.time() - start) * 1_000_000)
-            return {
-                "status_code": e.code,
-                "body": e.read().decode(),
-                "headers": {},
-                "latency_us": latency,
-            }
+            try:
+                body = e.read()
+                latency = int((time.time() - start) * 1_000_000)
+                return {
+                    "status_code": e.code,
+                    "body": body.decode(errors="replace"),
+                    "headers": {},
+                    "latency_us": latency,
+                }
+            finally:
+                e.close()
         except Exception as e:
             return {
                 "status_code": 0,
