@@ -134,7 +134,7 @@ class MetricsCollector:
         self._max_latency_us = 0
         self._latencies: list[int] = []
         self._lock = threading.Lock()
-        self._start_time = time.time()
+        self._start_time = time.perf_counter()
 
     def record_request(
         self, status_code: int, latency_us: int, bytes_sent: int = 0, bytes_received: int = 0
@@ -160,7 +160,7 @@ class MetricsCollector:
     @property
     def requests_per_second(self) -> float:
         with self._lock:
-            elapsed = time.time() - self._start_time
+            elapsed = time.perf_counter() - self._start_time
             if elapsed < 0.001:
                 return 0.0
             return self._total_requests / elapsed
@@ -193,7 +193,7 @@ class MetricsCollector:
     def snapshot(self) -> MetricsSnapshot:
         with self._lock:
             sorted_lats = sorted(self._latencies)
-            elapsed = time.time() - self._start_time
+            elapsed = time.perf_counter() - self._start_time
             p95 = (
                 sorted_lats[min(int(len(sorted_lats) * 0.95), len(sorted_lats) - 1)]
                 if sorted_lats
@@ -238,7 +238,7 @@ class MetricsCollector:
             self._min_latency_us = 0
             self._max_latency_us = 0
             self._latencies.clear()
-            self._start_time = time.time()
+            self._start_time = time.perf_counter()
 
 
 class TokenBucket:

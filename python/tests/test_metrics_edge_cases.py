@@ -206,3 +206,26 @@ def test_aggregate_latencies_include_evicted_samples() -> None:
         == snapshot["mean_latency_us"]
         == 15
     )
+
+
+def test_metrics_elapsed_time_is_independent_of_wall_clock_adjustments() -> None:
+    from unittest.mock import patch
+
+    with patch("volley.core.time") as clock:
+        clock.time.return_value = 1000.0
+        clock.perf_counter.return_value = 20.0
+        collector = MetricsCollector()
+        collector.record_request(200, 25)
+        collector.record_request(200, 25)
+
+        clock.time.return_value = 500.0  # wall clock adjusted backward
+        clock.perf_counter.return_value = 21.0
+        assert collector.requests_per_second == 2.0
+        assert collector.snapshot()["requests_per_second"] == 2.0
+
+        collector.reset()
+        collector.record_request(200, 25)
+        clock.time.return_value = 5000.0  # wall clock adjusted forward
+        clock.perf_counter.return_value = 22.0
+        assert collector.requests_per_second == 1.0
+        assert collector.snapshot()["requests_per_second"] == 1.0
