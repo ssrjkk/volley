@@ -129,7 +129,9 @@ def test_binary_success_is_not_misclassified_as_transport_failure(mock_urlopen: 
     response.headers = {}
     mock_urlopen.return_value = response
 
-    result = HttpClient().request(HttpRequest(method="GET", host="example.invalid", target="/", port="80"))
+    result = HttpClient().request(
+        HttpRequest(method="GET", host="example.invalid", target="/", port="80")
+    )
     assert result["status_code"] == 200
     assert result["body"] == "\ufffd"
     response.close.assert_called_once()
@@ -144,7 +146,9 @@ def test_binary_http_error_preserves_status_and_releases_response(mock_urlopen: 
         url="http://example.invalid", code=500, msg="Error", hdrs=Message(), fp=body
     )
     mock_urlopen.side_effect = error
-    result = HttpClient().request(HttpRequest(method="GET", host="example.invalid", target="/", port="80"))
+    result = HttpClient().request(
+        HttpRequest(method="GET", host="example.invalid", target="/", port="80")
+    )
     assert result["status_code"] == 500
     assert result["body"] == "\ufffd"
     body.close.assert_called_once()
