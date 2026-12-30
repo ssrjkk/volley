@@ -161,7 +161,12 @@ TEST(MetricsCollectorTest, RingEvictsOldestAfterCapacity) {
     // And percentiles must reflect the recent window, not the first 1M
     // requests buffered before the ring filled up.
     auto m = collector.snapshot();
-    EXPECT_GT(m.p95_latency_us, static_cast<uint64_t>(kRingCapacity));
+    // The 100,000 recent samples end at kTotal. Nearest-rank p95 is
+    // kTotal - 5,000, while p99 is kTotal - 1,000.
+    EXPECT_EQ(m.p95_latency_us, static_cast<uint64_t>(kRingCapacity));
+    EXPECT_EQ(m.p99_latency_us, static_cast<uint64_t>(kTotal - 1000));
+    EXPECT_EQ(m.p95_latency_us, collector.percentile(0.95));
+    EXPECT_EQ(m.p99_latency_us, collector.percentile(0.99));
 }
 
 TEST(MetricsCollectorTest, EmptyAndResetLatencyRangesAreZero) {
