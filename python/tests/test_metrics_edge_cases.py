@@ -183,3 +183,26 @@ class TestMetricsCollectorEdgeCases:
         assert collector._total_bytes_sent == 0
         assert collector._total_bytes_received == 0
         assert len(collector._latencies) == 0
+
+
+def test_aggregate_latencies_include_evicted_samples() -> None:
+    collector = MetricsCollector()
+    collector.record_request(200, 0)
+    collector.record_request(200, 1000000)
+    for _ in range(99999):
+        collector.record_request(200, 10)
+    snapshot = collector.snapshot()
+    assert snapshot["total_requests"] == 100001
+    assert snapshot["min_latency_us"] == 0
+    assert snapshot["max_latency_us"] == 1000000
+    assert snapshot["mean_latency_us"] == 1999990 / 100001
+    assert snapshot["p95_latency_us"] == 10
+    collector.reset()
+    collector.record_request(200, 15)
+    snapshot = collector.snapshot()
+    assert (
+        snapshot["min_latency_us"]
+        == snapshot["max_latency_us"]
+        == snapshot["mean_latency_us"]
+        == 15
+    )

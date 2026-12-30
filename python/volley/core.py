@@ -121,7 +121,7 @@ class MetricsSnapshot(TypedDict):
 
 
 class MetricsCollector:
-    """Thread-safe HTTP request metrics collector with percentile computation."""
+    """Thread-safe full-run aggregates and bounded recent-sample percentiles."""
 
     def __init__(self) -> None:
         self._total_requests = 0
@@ -129,6 +129,9 @@ class MetricsCollector:
         self._failed_requests = 0
         self._total_bytes_sent = 0
         self._total_bytes_received = 0
+        self._latency_sum_us = 0
+        self._min_latency_us = 0
+        self._max_latency_us = 0
         self._latencies: list[int] = []
         self._lock = threading.Lock()
         self._start_time = time.time()
@@ -144,6 +147,12 @@ class MetricsCollector:
                 self._successful_requests += 1
             else:
                 self._failed_requests += 1
+            self._latency_sum_us += latency_us
+            if self._total_requests == 1:
+                self._min_latency_us = self._max_latency_us = latency_us
+            else:
+                self._min_latency_us = min(self._min_latency_us, latency_us)
+                self._max_latency_us = max(self._max_latency_us, latency_us)
             self._latencies.append(latency_us)
             if len(self._latencies) > 100000:
                 self._latencies = self._latencies[-50000:]
@@ -208,10 +217,10 @@ class MetricsCollector:
                 "total_bytes_sent": self._total_bytes_sent,
                 "total_bytes_received": self._total_bytes_received,
                 "mean_latency_us": (
-                    sum(self._latencies) / len(self._latencies) if self._latencies else 0
+                    self._latency_sum_us / self._total_requests if self._total_requests else 0
                 ),
-                "min_latency_us": min(self._latencies) if self._latencies else 0,
-                "max_latency_us": max(self._latencies) if self._latencies else 0,
+                "min_latency_us": self._min_latency_us,
+                "max_latency_us": self._max_latency_us,
                 "p95_latency_us": p95,
                 "p99_latency_us": p99,
                 "requests_per_second": rps,
@@ -225,6 +234,9 @@ class MetricsCollector:
             self._failed_requests = 0
             self._total_bytes_sent = 0
             self._total_bytes_received = 0
+            self._latency_sum_us = 0
+            self._min_latency_us = 0
+            self._max_latency_us = 0
             self._latencies.clear()
             self._start_time = time.time()
 
