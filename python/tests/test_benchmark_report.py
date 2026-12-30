@@ -105,3 +105,10 @@ def test_save_baseline_normalizes_milliseconds(tmp_path):
     assert json.loads(baseline.read_text(encoding="utf-8"))["benchmarks"] == {
         "fixture_median": 2_000_000
     }
+
+
+def test_no_eligible_comparisons_does_not_report_pass(tmp_path):
+    result = _compare(tmp_path, 1, "ns", baseline_value=1)
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert "no comparable" in result.stderr.lower()
+    assert "PASS:" not in result.stdout

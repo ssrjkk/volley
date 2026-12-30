@@ -14,7 +14,7 @@ Exit codes:
   0  no regressions
   1  at least one benchmark regressed beyond tolerance
   2  baseline missing/empty (run --save-baseline to create one)
-  3  invalid or empty current report, malformed baseline, or invalid duration
+  3  invalid data or no valid comparable timing results
 """
 
 import argparse
@@ -171,6 +171,9 @@ def main():
         print(f"\nnew benchmarks (no baseline): {', '.join(missing)}")
 
     compared = len(common) - len(skipped) - len(noisy)
+    if compared == 0:
+        print("no comparable benchmarks remain after filters", file=sys.stderr)
+        return 3
     if regressions:
         print(f"\nFAIL: {len(regressions)} benchmark(s) regressed >{args.tolerance}%")
         return 1
