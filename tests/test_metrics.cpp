@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 #include "cppload/metrics/collector.hpp"
 #include <thread>
+#include <limits>
 
 TEST(MetricsCollectorTest, RecordsRequests) {
     cppload::metrics::MetricsCollector collector;
@@ -161,4 +162,38 @@ TEST(MetricsCollectorTest, RingEvictsOldestAfterCapacity) {
     // requests buffered before the ring filled up.
     auto m = collector.snapshot();
     EXPECT_GT(m.p95_latency_us, static_cast<uint64_t>(kRingCapacity));
+}
+
+TEST(MetricsCollectorTest, EmptyAndResetLatencyRangesAreZero) {
+    cppload::metrics::MetricsCollector collector;
+    auto empty = collector.snapshot();
+    EXPECT_EQ(empty.min_latency.count(), 0);
+    EXPECT_EQ(empty.max_latency.count(), 0);
+    collector.record_request(200, std::chrono::microseconds(10), 0, 0);
+    collector.reset();
+    auto reset = collector.snapshot();
+    EXPECT_EQ(reset.min_latency.count(), 0);
+    EXPECT_EQ(reset.max_latency.count(), 0);
+}
+
+TEST(MetricsCollectorTest, NegativeDurationsDoNotWrapUnsignedMetrics) {
+    cppload::metrics::MetricsCollector collector;
+    collector.record_request(200, std::chrono::microseconds(-10), 0, 0);
+    collector.record_request(200, std::chrono::microseconds(10), 0, 0);
+    auto m = collector.snapshot();
+    EXPECT_EQ(m.total_requests, 2u);
+    EXPECT_DOUBLE_EQ(m.mean_latency_us, 5.0);
+    EXPECT_EQ(m.min_latency.count(), 0);
+    EXPECT_EQ(m.max_latency.count(), 10);
+    EXPECT_EQ(collector.percentile(0.0), 0u);
+    EXPECT_EQ(collector.percentile(1.0), 10u);
+}
+
+TEST(MetricsCollectorTest, NonFinitePercentileReturnsZero) {
+    cppload::metrics::MetricsCollector collector;
+    collector.record_request(200, std::chrono::microseconds(10), 0, 0);
+    EXPECT_EQ(collector.percentile(std::numeric_limits<double>::quiet_NaN()), 0u);
+    EXPECT_EQ(collector.percentile(std::numeric_limits<double>::infinity()), 0u);
+    EXPECT_EQ(collector.percentile(-std::numeric_limits<double>::infinity()), 0u);
+    EXPECT_EQ(collector.percentile(1.0), 10u);
 }

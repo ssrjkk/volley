@@ -1,6 +1,7 @@
 // @author ssrjkk | volley
 #include "cppload/metrics/collector.hpp"
 #include <algorithm>
+#include <cmath>
 
 namespace cppload::metrics {
 
@@ -34,7 +35,10 @@ void MetricsCollector::record_request(uint16_t status_code,
     total_bytes_sent_.fetch_add(bytes_sent, std::memory_order_relaxed);
     total_bytes_received_.fetch_add(bytes_received, std::memory_order_relaxed);
 
-    cumulative_latency_us_.fetch_add(latency.count(), std::memory_order_relaxed);
+    // Negative durations cannot represent elapsed latency. Clamp consistently
+    // with the sharded collector before converting to unsigned aggregates.
+    const auto lat_val = std::max(std::chrono::microseconds::rep{0}, latency.count());
+    cumulative_latency_us_.fetch_add(static_cast<uint64_t>(lat_val), std::memory_order_relaxed);
 
     if (status_code >= 200 && status_code < 400) {
         successful_requests_.fetch_add(1, std::memory_order_relaxed);
@@ -42,7 +46,6 @@ void MetricsCollector::record_request(uint16_t status_code,
         failed_requests_.fetch_add(1, std::memory_order_relaxed);
     }
 
-    auto lat_val = latency.count();
     auto min_curr = min_latency_us_.load(std::memory_order_relaxed);
     while (lat_val < min_curr &&
            !min_latency_us_.compare_exchange_weak(min_curr, lat_val,
@@ -103,10 +106,15 @@ RequestMetrics MetricsCollector::snapshot() const {
         m.mean_latency_us = static_cast<double>(cum_lat) / static_cast<double>(m.total_requests);
     }
 
-    m.min_latency = std::chrono::microseconds(
-        min_latency_us_.load(std::memory_order_relaxed));
-    m.max_latency = std::chrono::microseconds(
-        max_latency_us_.load(std::memory_order_relaxed));
+    if (m.total_requests == 0) {
+        m.min_latency = std::chrono::microseconds::zero();
+        m.max_latency = std::chrono::microseconds::zero();
+    } else {
+        m.min_latency = std::chrono::microseconds(
+            min_latency_us_.load(std::memory_order_relaxed));
+        m.max_latency = std::chrono::microseconds(
+            max_latency_us_.load(std::memory_order_relaxed));
+    }
 
     // Read-only: the ring is not consumed, so consecutive snapshots keep
     // returning the same buffered samples and never zero out p95/p99.
@@ -179,7 +187,7 @@ double MetricsCollector::error_rate() const {
 }
 
 uint64_t MetricsCollector::percentile(double p) const {
-    if (p < 0.0 || p > 1.0) return 0;
+    if (!std::isfinite(p) || p < 0.0 || p > 1.0) return 0;
 
     auto samples = collect_ring_samples();
     if (samples.empty()) return 0;
