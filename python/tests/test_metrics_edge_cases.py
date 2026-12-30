@@ -231,3 +231,15 @@ def test_metrics_elapsed_time_is_independent_of_wall_clock_adjustments() -> None
         clock.perf_counter.return_value = 22.0
         assert collector.requests_per_second == 1.0
         assert collector.snapshot()["requests_per_second"] == 1.0
+
+
+def test_invalid_negative_duration_cannot_create_negative_reports() -> None:
+    collector = MetricsCollector()
+    collector.record_request(200, -10)
+    collector.record_request(200, 10)
+    snapshot = collector.snapshot()
+    assert snapshot["total_requests"] == 2
+    assert snapshot["min_latency_us"] == 0
+    assert snapshot["max_latency_us"] == 10
+    assert snapshot["mean_latency_us"] == 5
+    assert snapshot["p95_latency_us"] == 10

@@ -139,6 +139,8 @@ class MetricsCollector:
     def record_request(
         self, status_code: int, latency_us: int, bytes_sent: int = 0, bytes_received: int = 0
     ) -> None:
+        # Elapsed durations cannot be negative; match native collectors.
+        latency_us = max(0, latency_us)
         with self._lock:
             self._total_requests += 1
             self._total_bytes_sent += bytes_sent
