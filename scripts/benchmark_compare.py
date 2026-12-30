@@ -104,6 +104,9 @@ def main():
     )
     ap.add_argument("--save-baseline", help="write a baseline from --current and exit")
     args = ap.parse_args()
+    for option, value in (("--tolerance", args.tolerance), ("--min-ns", args.min_ns)):
+        if not math.isfinite(value) or value < 0:
+            ap.error(f"{option} must be finite and nonnegative")
 
     try:
         current = median_map(args.current)
@@ -153,10 +156,10 @@ def main():
             continue
         pct = (cur - base) / base * 100.0
         print(
-            f"{'REGRESS' if pct >= args.tolerance else 'ok':8s} {pct:+9.2f}%  "
+            f"{'REGRESS' if pct > args.tolerance else 'ok':8s} {pct:+9.2f}%  "
             f"{name}  cur={cur:>12.3f} base={base:>12.3f} ns"
         )
-        if pct >= args.tolerance:
+        if pct > args.tolerance:
             regressions.append((name, cur, base, pct))
 
     if skipped:

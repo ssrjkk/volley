@@ -8,7 +8,7 @@ import sys
 import pytest
 
 
-def _compare(tmp_path, current_value, unit="ns", baseline_value=1_000_000):
+def _compare(tmp_path, current_value, unit="ns", baseline_value=1_000_000, *extra_args):
     current = tmp_path / "current.json"
     baseline = tmp_path / "baseline.json"
     current.write_text(
@@ -41,6 +41,7 @@ def _compare(tmp_path, current_value, unit="ns", baseline_value=1_000_000):
             str(baseline),
             "--min-ns",
             "500000",
+            *extra_args,
         ],
         capture_output=True,
         text=True,
@@ -112,3 +113,21 @@ def test_no_eligible_comparisons_does_not_report_pass(tmp_path):
     assert result.returncode == 3, result.stdout + result.stderr
     assert "no comparable" in result.stderr.lower()
     assert "PASS:" not in result.stdout
+
+
+@pytest.mark.parametrize("option", ["--min-ns", "--tolerance"])
+@pytest.mark.parametrize("invalid", ["nan", "inf", "-1"])
+def test_invalid_threshold_is_not_a_passing_report(tmp_path, option, invalid):
+    result = _compare(tmp_path, 2_000_000, "ns", 1_000_000, option, invalid)
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert "PASS:" not in result.stdout
+    assert "finite" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("current", "tolerance", "expected"),
+    [(1_000_000, "0", 0), (1_150_000, "15", 0), (1_150_001, "15", 1)],
+)
+def test_only_slowdowns_beyond_allowed_tolerance_fail(tmp_path, current, tolerance, expected):
+    result = _compare(tmp_path, current, "ns", 1_000_000, "--tolerance", tolerance)
+    assert result.returncode == expected, result.stdout + result.stderr
