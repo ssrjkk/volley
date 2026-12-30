@@ -159,8 +159,8 @@ TEST(TokenBucketTest, TokensAvailableAfterConsume) {
 TEST(TokenBucketTest, RejectNonfiniteAndSubTokenCapacity) {
     const double nan = std::numeric_limits<double>::quiet_NaN();
     const double inf = std::numeric_limits<double>::infinity();
-    EXPECT_THROW(cppload::TokenBucket(nan), std::invalid_argument);
-    EXPECT_THROW(cppload::TokenBucket(inf), std::invalid_argument);
+    EXPECT_THROW(cppload::TokenBucket{nan}, std::invalid_argument);
+    EXPECT_THROW(cppload::TokenBucket{inf}, std::invalid_argument);
     EXPECT_THROW(cppload::TokenBucket(1.0, nan), std::invalid_argument);
     EXPECT_THROW(cppload::TokenBucket(1.0, inf), std::invalid_argument);
     EXPECT_THROW(cppload::TokenBucket(1.0, 0.5), std::invalid_argument);
