@@ -14,28 +14,62 @@ Exit codes:
   0  no regressions
   1  at least one benchmark regressed beyond tolerance
   2  baseline missing/empty (run --save-baseline to create one)
+  3  invalid or empty current report, malformed baseline, or invalid duration
 """
 
 import argparse
 import json
+import math
 import re
 import sys
 
+_UNIT_TO_NS = {"ns": 1.0, "us": 1_000.0, "ms": 1_000_000.0, "s": 1_000_000_000.0}
+
+
+def _duration_ns(value, name, unit="ns"):
+    if not isinstance(unit, str) or unit not in _UNIT_TO_NS:
+        raise ValueError(f"{name!r}: invalid time unit")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name!r}: invalid duration, expected a positive finite number")
+    try:
+        duration = float(value) * _UNIT_TO_NS[unit]
+    except OverflowError as exc:
+        raise ValueError(f"{name!r}: invalid duration, outside numeric range") from exc
+    if not math.isfinite(duration) or duration <= 0:
+        raise ValueError(f"{name!r}: invalid duration, expected a positive finite number")
+    return duration
+
 
 def median_map(path):
-    data = json.load(open(path, encoding="utf-8"))
+    with open(path, encoding="utf-8") as source:
+        data = json.load(source)
     # Accept either a merged list of runs or a single google/benchmark
-    # document ({"context": ..., "benchmarks": [...]}) to be robust against
-    # differently-shaped merge outputs.
+    # document ({ "context": ..., "benchmarks": [...] }).
     if isinstance(data, dict):
         data = data.get("benchmarks", [])
+    if not isinstance(data, list):
+        raise ValueError("benchmarks must be an array")
     out = {}
     for b in data:
         if not isinstance(b, dict):
-            continue
+            raise ValueError("benchmark row must be an object")
         if b.get("run_type") == "aggregate" and b.get("aggregate_name") == "median":
-            out[b["name"]] = b.get("real_time")
+            name = b.get("name")
+            if not isinstance(name, str) or not name:
+                raise ValueError("median benchmark must have a nonempty name")
+            if name in out:
+                raise ValueError(f"duplicate median benchmark {name!r}")
+            # Baselines are always nanoseconds, regardless of the report unit.
+            out[name] = _duration_ns(b.get("real_time"), name, b.get("time_unit", "ns"))
     return out
+
+
+def load_baseline(path):
+    with open(path, encoding="utf-8") as source:
+        data = json.load(source)
+    if not isinstance(data, dict) or not isinstance(data.get("benchmarks", {}), dict):
+        raise ValueError("baseline benchmarks must be an object")
+    return {name: _duration_ns(value, name) for name, value in data.get("benchmarks", {}).items()}
 
 
 def write_baseline(path, current):
@@ -71,7 +105,11 @@ def main():
     ap.add_argument("--save-baseline", help="write a baseline from --current and exit")
     args = ap.parse_args()
 
-    current = median_map(args.current)
+    try:
+        current = median_map(args.current)
+    except (OSError, ValueError) as error:
+        print(f"invalid current benchmark output: {error}", file=sys.stderr)
+        return 3
     if not current:
         print("no median samples found in current output", file=sys.stderr)
         return 3
@@ -85,10 +123,13 @@ def main():
         ap.error("--baseline is required unless --save-baseline is given")
 
     try:
-        baseline = json.load(open(args.baseline, encoding="utf-8")).get("benchmarks", {})
+        baseline = load_baseline(args.baseline)
     except FileNotFoundError:
         print(f"baseline file not found: {args.baseline}", file=sys.stderr)
         return 2
+    except (OSError, ValueError) as error:
+        print(f"invalid benchmark baseline: {error}", file=sys.stderr)
+        return 3
 
     ignore = re.compile(args.ignore_regex) if args.ignore_regex else None
 
@@ -107,8 +148,6 @@ def main():
         if ignore and ignore.search(name):
             skipped.append(name)
             continue
-        cur = float(cur)
-        base = float(base)
         if base < args.min_ns or cur < args.min_ns:
             noisy.append(name)
             continue

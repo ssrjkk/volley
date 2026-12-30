@@ -1,0 +1,107 @@
+"""Hermetic JSON-report checks: no benchmarks or workload are executed."""
+
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+import pytest
+
+
+def _compare(tmp_path, current_value, unit="ns", baseline_value=1_000_000):
+    current = tmp_path / "current.json"
+    baseline = tmp_path / "baseline.json"
+    current.write_text(
+        json.dumps(
+            {
+                "benchmarks": [
+                    {
+                        "name": "fixture_median",
+                        "run_type": "aggregate",
+                        "aggregate_name": "median",
+                        "real_time": current_value,
+                        "time_unit": unit,
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    baseline.write_text(
+        json.dumps({"benchmarks": {"fixture_median": baseline_value}}), encoding="utf-8"
+    )
+    script = Path(__file__).resolve().parents[2] / "scripts" / "benchmark_compare.py"
+    return subprocess.run(
+        [
+            sys.executable,
+            str(script),
+            "--current",
+            str(current),
+            "--baseline",
+            str(baseline),
+            "--min-ns",
+            "500000",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+
+
+def test_current_milliseconds_are_compared_as_nanoseconds(tmp_path):
+    result = _compare(tmp_path, 2, "ms")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "REGRESS" in result.stdout
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), 0, -1, True, "invalid"])
+def test_invalid_duration_fails_the_report(tmp_path, value):
+    result = _compare(tmp_path, value)
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert "invalid" in result.stderr.lower()
+
+
+def test_unknown_time_unit_is_not_silently_accepted(tmp_path):
+    result = _compare(tmp_path, 1, "bogus")
+    assert result.returncode == 3, result.stdout + result.stderr
+
+
+def test_valid_microseconds_equal_nanosecond_baseline(tmp_path):
+    result = _compare(tmp_path, 1000, "us")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "PASS: 1 benchmark(s)" in result.stdout
+
+
+def test_invalid_baseline_value_fails_the_report(tmp_path):
+    result = _compare(tmp_path, 1_000_000, baseline_value=float("nan"))
+    assert result.returncode == 3, result.stdout + result.stderr
+
+
+def test_save_baseline_normalizes_milliseconds(tmp_path):
+    current = tmp_path / "current.json"
+    baseline = tmp_path / "baseline.json"
+    current.write_text(
+        json.dumps(
+            [
+                {
+                    "name": "fixture_median",
+                    "run_type": "aggregate",
+                    "aggregate_name": "median",
+                    "real_time": 2,
+                    "time_unit": "ms",
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    script = Path(__file__).resolve().parents[2] / "scripts" / "benchmark_compare.py"
+    result = subprocess.run(
+        [sys.executable, str(script), "--current", str(current), "--save-baseline", str(baseline)],
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert json.loads(baseline.read_text(encoding="utf-8"))["benchmarks"] == {
+        "fixture_median": 2_000_000
+    }
