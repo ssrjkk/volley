@@ -152,3 +152,27 @@ def test_binary_http_error_preserves_status_and_releases_response(mock_urlopen: 
     assert result["status_code"] == 500
     assert result["body"] == "\ufffd"
     body.close.assert_called_once()
+
+
+def test_mocked_response_latency_ignores_wall_clock_adjustment() -> None:
+    import urllib.error
+
+    req = HttpRequest(method="GET", host="example.invalid", port="80", target="/")
+    for status in (200, 404):
+        response = Mock()
+        response.status = status
+        response.read.return_value = b"fixture"
+        response.headers = {}
+        with patch("volley.core.time") as clock, patch("urllib.request.urlopen") as urlopen:
+            clock.time.side_effect = [1000.0, 500.0]
+            clock.perf_counter_ns.side_effect = [1_000_000_000, 1_000_123_000]
+            if status == 200:
+                urlopen.return_value = response
+            else:
+                urlopen.side_effect = urllib.error.HTTPError(
+                    req.target, status, "fixture", Message(), response
+                )
+            result = HttpClient().request(req)
+            assert result["status_code"] == status
+            assert result["latency_us"] == 123
+            response.close.assert_called_once()

@@ -302,12 +302,12 @@ class HttpClient:
         headers = req.headers.copy()
 
         r = urllib.request.Request(url, data=data, headers=headers, method=req.method)
-        start = time.time()
+        start_ns = time.perf_counter_ns()
         try:
             response = urllib.request.urlopen(r, timeout=self.timeout_ms / 1000)
             try:
                 body = response.read()
-                latency = int((time.time() - start) * 1_000_000)
+                latency = (time.perf_counter_ns() - start_ns) // 1000
                 return {
                     "status_code": response.status,
                     "body": body.decode(errors="replace"),
@@ -319,7 +319,7 @@ class HttpClient:
         except urllib.error.HTTPError as e:
             try:
                 body = e.read()
-                latency = int((time.time() - start) * 1_000_000)
+                latency = (time.perf_counter_ns() - start_ns) // 1000
                 return {
                     "status_code": e.code,
                     "body": body.decode(errors="replace"),
