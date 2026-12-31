@@ -255,3 +255,49 @@ def test_save_baseline_reports_output_error_without_success(tmp_path: Path) -> N
     assert "could not save benchmark baseline" in result.stderr
     assert "baseline written" not in result.stdout
     assert not baseline.exists()
+
+
+@pytest.mark.parametrize("option", ["--baseline", "--save-baseline"])
+@pytest.mark.parametrize("failed", [False, True])
+def test_failed_iteration_cannot_certify_a_partial_report(
+    tmp_path: Path, option: str, failed: bool
+) -> None:
+    current = tmp_path / "current.json"
+    baseline = tmp_path / "baseline.json"
+    original = b'{"benchmarks":{"ok_median":1000,"other_median":2000}}'
+    baseline.write_bytes(original)
+    current.write_text(
+        json.dumps(
+            [
+                {
+                    "name": "ok_median",
+                    "run_type": "aggregate",
+                    "aggregate_name": "median",
+                    "real_time": 1000,
+                },
+                {
+                    "name": "other",
+                    "run_type": "iteration",
+                    **(
+                        {"error_occurred": True, "error_message": "failed fixture"}
+                        if failed
+                        else {"skipped": True, "skip_message": "optional fixture"}
+                    ),
+                },
+            ]
+        ),
+        encoding="utf-8",
+    )
+    script = Path(__file__).resolve().parents[2] / "scripts" / "benchmark_compare.py"
+    result = subprocess.run(
+        [sys.executable, str(script), "--current", str(current), option, str(baseline)],
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert result.returncode == (3 if failed else 0), result.stdout + result.stderr
+    if failed:
+        assert "other" in result.stderr
+        assert "PASS:" not in result.stdout
+        assert "baseline written" not in result.stdout
+        assert baseline.read_bytes() == original

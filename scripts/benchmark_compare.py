@@ -56,6 +56,10 @@ def median_map(path):
     for b in data:
         if not isinstance(b, dict):
             raise ValueError("benchmark row must be an object")
+        # Google Benchmark reports failed iterations separately from medians.
+        # A healthy sibling must not turn an explicit run error into a PASS.
+        if b.get("error_occurred") is True:
+            raise ValueError(f"{b.get('name')!r}: benchmark run reported an error")
         if b.get("run_type") == "aggregate" and b.get("aggregate_name") == "median":
             name = b.get("name")
             if not isinstance(name, str) or not name:
