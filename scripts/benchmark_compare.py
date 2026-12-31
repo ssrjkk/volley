@@ -14,7 +14,7 @@ Exit codes:
   0  no regressions
   1  at least one benchmark regressed beyond tolerance
   2  baseline missing/empty (run --save-baseline to create one)
-  3  invalid data or no valid comparable timing results
+  3  invalid or unreadable data, failed baseline write, or no comparable results
 """
 
 import argparse
@@ -22,6 +22,9 @@ import json
 import math
 import re
 import sys
+from pathlib import Path
+from shutil import copymode
+from tempfile import TemporaryDirectory
 
 _UNIT_TO_NS = {"ns": 1.0, "us": 1_000.0, "ms": 1_000_000.0, "s": 1_000_000_000.0}
 
@@ -77,9 +80,17 @@ def write_baseline(path, current):
         "generated_by": "benchmark_compare.py --save-baseline",
         "benchmarks": current,
     }
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(blob, f, indent=2, sort_keys=True)
-        f.write("\n")
+    # Stage the complete JSON beside the destination. A failed encoding or
+    # write must not truncate an existing baseline or publish a partial one.
+    destination = Path(path).resolve()
+    with TemporaryDirectory(dir=destination.parent) as staging:
+        staged = Path(staging) / "baseline.json"
+        with staged.open("w", encoding="utf-8") as f:
+            json.dump(blob, f, indent=2, sort_keys=True)
+            f.write("\n")
+        if destination.exists():
+            copymode(destination, staged)
+        staged.replace(destination)
 
 
 def main():
@@ -118,7 +129,11 @@ def main():
         return 3
 
     if args.save_baseline:
-        write_baseline(args.save_baseline, current)
+        try:
+            write_baseline(args.save_baseline, current)
+        except OSError as error:
+            print(f"could not save benchmark baseline: {error}", file=sys.stderr)
+            return 3
         print(f"baseline written: {len(current)} benchmarks -> {args.save_baseline}")
         return 0
 

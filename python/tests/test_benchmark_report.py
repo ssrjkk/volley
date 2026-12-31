@@ -2,8 +2,10 @@
 
 import json
 from pathlib import Path
+import runpy
 import subprocess
 import sys
+from typing import TextIO
 
 import pytest
 
@@ -182,3 +184,74 @@ def test_only_missing_or_empty_baseline_requests_regeneration(
     assert result.returncode == expected, result.stdout + result.stderr
     assert "PASS:" not in result.stdout
     assert message in result.stderr
+
+
+@pytest.mark.parametrize("existing", [False, True])
+@pytest.mark.parametrize("failure", ["encoding", "replace"])
+def test_save_baseline_is_atomic_on_write_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, existing: bool, failure: str
+) -> None:
+    make_baseline = runpy.run_path(
+        str(Path(__file__).resolve().parents[2] / "scripts" / "benchmark_compare.py")
+    )["write_baseline"]
+    destination = tmp_path / "baseline.json"
+    original = b'{"benchmarks":{"existing":1000000}}'
+    if existing:
+        destination.write_bytes(original)
+
+    def fail_dump(_obj: object, stream: TextIO, **_kwargs: object) -> None:
+        stream.write('{"benchmarks":')
+        raise OSError("disk full")
+
+    def fail_replace(_path: Path, _target: Path) -> Path:
+        raise OSError("replace failed")
+
+    with monkeypatch.context() as context:
+        if failure == "encoding":
+            context.setattr(json, "dump", fail_dump)
+        else:
+            context.setattr(Path, "replace", fail_replace)
+        with pytest.raises(OSError):
+            make_baseline(str(destination), {"replacement": 2_000_000})
+
+    if existing:
+        assert destination.read_bytes() == original
+        assert list(tmp_path.iterdir()) == [destination]
+    else:
+        assert not destination.exists()
+        assert not list(tmp_path.iterdir())
+
+    make_baseline(str(destination), {"replacement": 2_000_000})
+    assert json.loads(destination.read_text(encoding="utf-8"))["benchmarks"] == {
+        "replacement": 2_000_000
+    }
+    assert list(tmp_path.iterdir()) == [destination]
+
+
+def test_save_baseline_reports_output_error_without_success(tmp_path: Path) -> None:
+    current = tmp_path / "current.json"
+    baseline = tmp_path / "missing_directory" / "baseline.json"
+    current.write_text(
+        json.dumps(
+            [
+                {
+                    "name": "fixture_median",
+                    "run_type": "aggregate",
+                    "aggregate_name": "median",
+                    "real_time": 1_000_000,
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    script = Path(__file__).resolve().parents[2] / "scripts" / "benchmark_compare.py"
+    result = subprocess.run(
+        [sys.executable, str(script), "--current", str(current), "--save-baseline", str(baseline)],
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert "could not save benchmark baseline" in result.stderr
+    assert "baseline written" not in result.stdout
+    assert not baseline.exists()
