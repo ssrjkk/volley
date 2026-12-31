@@ -1,5 +1,8 @@
 // @author ssrjkk | volley
 #include "cppload/core/token_bucket.hpp"
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
 #include <condition_variable>
 #include <thread>
 
@@ -7,17 +10,21 @@ namespace cppload {
 
 TokenBucket::TokenBucket(double rate, double burst)
     : rate_(rate)
-    , burst_(burst > 0 ? burst : rate)
+    , burst_(burst == 0 ? std::max(1.0, rate) : burst)
     , tokens_(burst_)
     , last_refill_(std::chrono::steady_clock::now())
 {
-    if (rate_ <= 0.0) throw std::invalid_argument("TokenBucket: rate must be > 0");
+    if (!std::isfinite(rate_) || rate_ <= 0.0)
+        throw std::invalid_argument("TokenBucket: rate must be finite and > 0");
+    if (!std::isfinite(burst) || (burst != 0.0 && burst < 1.0))
+        throw std::invalid_argument("TokenBucket: explicit burst must be finite and >= 1");
 }
 
 TokenBucket::~TokenBucket() = default;
 
 void TokenBucket::set_rate(double rate) {
-    if (rate <= 0.0) throw std::invalid_argument("TokenBucket: rate must be > 0");
+    if (!std::isfinite(rate) || rate <= 0.0)
+        throw std::invalid_argument("TokenBucket: rate must be finite and > 0");
     std::lock_guard<std::mutex> lock(mtx_);
     refill();
     rate_ = rate;
@@ -25,7 +32,8 @@ void TokenBucket::set_rate(double rate) {
 }
 
 void TokenBucket::set_burst(double burst) {
-    if (burst <= 0.0) throw std::invalid_argument("TokenBucket: burst must be > 0");
+    if (!std::isfinite(burst) || burst < 1.0)
+        throw std::invalid_argument("TokenBucket: burst must be finite and >= 1");
     std::lock_guard<std::mutex> lock(mtx_);
     refill();
     burst_ = burst;

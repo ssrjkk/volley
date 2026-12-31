@@ -29,8 +29,8 @@ class TestMetricsCollector:
         m = MetricsCollector()
         for i in range(1, 101):
             m.record_request(200, i * 10)
-        assert m.p95_latency_us == 960
-        assert m.p99_latency_us == 1000
+        assert m.p95_latency_us == 950
+        assert m.p99_latency_us == 990
 
     def test_empty_snapshot(self) -> None:
         m = MetricsCollector()
@@ -91,3 +91,25 @@ class TestTokenBucket:
         assert b.try_consume()
         assert b.try_consume()
         assert not b.try_consume()
+
+
+@pytest.mark.parametrize("rate", [float("nan"), float("inf"), float("-inf")])
+def test_nonfinite_token_rate_rejected(rate: float) -> None:
+    with pytest.raises(ValueError):
+        TokenBucket(rate)
+
+
+@pytest.mark.parametrize("burst", [0.5, float("nan"), float("inf"), -1.0])
+def test_invalid_explicit_token_burst_rejected(burst: float) -> None:
+    with pytest.raises(ValueError):
+        TokenBucket(10.0, burst=burst)
+
+
+def test_sub_one_rate_can_still_consume_a_whole_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = [10.0]
+    monkeypatch.setattr("volley.core.time.monotonic", lambda: now[0])
+    bucket = TokenBucket(0.5)
+    assert bucket.try_consume()
+    assert not bucket.try_consume()
+    now[0] += 2.0
+    assert bucket.try_consume()

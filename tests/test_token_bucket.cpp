@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 #include "cppload/core/token_bucket.hpp"
 #include <thread>
+#include <limits>
 
 TEST(TokenBucketTest, ConsumeBlocksAtRate) {
     cppload::TokenBucket bucket(100.0, 1.0); // 100 RPS, burst=1
@@ -154,4 +155,25 @@ TEST(TokenBucketTest, TokensAvailableAfterConsume) {
     double tokens = bucket.tokens_available();
     EXPECT_GE(tokens, 3.0);
     EXPECT_LE(tokens, 5.0);
+}
+TEST(TokenBucketTest, RejectNonfiniteAndSubTokenCapacity) {
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+    EXPECT_THROW(cppload::TokenBucket{nan}, std::invalid_argument);
+    EXPECT_THROW(cppload::TokenBucket{inf}, std::invalid_argument);
+    EXPECT_THROW(cppload::TokenBucket(1.0, nan), std::invalid_argument);
+    EXPECT_THROW(cppload::TokenBucket(1.0, inf), std::invalid_argument);
+    EXPECT_THROW(cppload::TokenBucket(1.0, 0.5), std::invalid_argument);
+    EXPECT_THROW(cppload::TokenBucket(1.0, -1.0), std::invalid_argument);
+    cppload::TokenBucket bucket(1.0);
+    EXPECT_THROW(bucket.set_rate(nan), std::invalid_argument);
+    EXPECT_THROW(bucket.set_rate(inf), std::invalid_argument);
+    EXPECT_THROW(bucket.set_burst(0.5), std::invalid_argument);
+    EXPECT_THROW(bucket.set_burst(inf), std::invalid_argument);
+}
+
+TEST(TokenBucketTest, SubUnitRateWithAutomaticBurstHasAWholeToken) {
+    cppload::TokenBucket bucket(0.5, 0.0);
+    EXPECT_TRUE(bucket.try_consume());
+    EXPECT_FALSE(bucket.try_consume());
 }

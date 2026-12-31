@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 #include "cppload/metrics/collector.hpp"
 #include <thread>
+#include <limits>
 
 TEST(MetricsCollectorTest, RecordsRequests) {
     cppload::metrics::MetricsCollector collector;
@@ -44,10 +45,11 @@ TEST(MetricsCollectorTest, Percentiles) {
     }
     
     auto m = collector.snapshot();
-    // p95: index = 20 * 0.95 = 19 → sorted[19] = 2000
-    EXPECT_EQ(m.p95_latency_us, 2000ull);
-    // p99: index = 20 * 0.99 = 19 → sorted[19] = 2000
+    // Nearest-rank p95 is the 19th sample, p99 is the 20th.
+    EXPECT_EQ(m.p95_latency_us, 1900ull);
     EXPECT_EQ(m.p99_latency_us, 2000ull);
+    EXPECT_EQ(m.p95_latency_us, collector.percentile(0.95));
+    EXPECT_EQ(m.p99_latency_us, collector.percentile(0.99));
 }
 
 TEST(MetricsCollectorTest, PercentilesSingleValue) {
@@ -124,10 +126,9 @@ TEST(MetricsCollectorTest, ArbitraryPercentile) {
     }
     EXPECT_EQ(collector.percentile(0.0), 1u);
     EXPECT_EQ(collector.percentile(1.0), 100u);
-    EXPECT_GE(collector.percentile(0.5), 49u);
-    EXPECT_LE(collector.percentile(0.5), 51u);
-    EXPECT_GE(collector.percentile(0.95), 94u);
-    EXPECT_LE(collector.percentile(0.95), 96u);
+    EXPECT_EQ(collector.percentile(0.5), 50u);
+    EXPECT_EQ(collector.percentile(0.95), 95u);
+    EXPECT_EQ(collector.percentile(0.99), 99u);
 }
 
 TEST(MetricsCollectorTest, PercentileEmpty) {
@@ -160,5 +161,44 @@ TEST(MetricsCollectorTest, RingEvictsOldestAfterCapacity) {
     // And percentiles must reflect the recent window, not the first 1M
     // requests buffered before the ring filled up.
     auto m = collector.snapshot();
-    EXPECT_GT(m.p95_latency_us, static_cast<uint64_t>(kRingCapacity));
+    // The 100,000 recent samples end at kTotal. Nearest-rank p95 is
+    // kTotal - 5,000, while p99 is kTotal - 1,000.
+    EXPECT_EQ(m.p95_latency_us, static_cast<uint64_t>(kRingCapacity));
+    EXPECT_EQ(m.p99_latency_us, static_cast<uint64_t>(kTotal - 1000));
+    EXPECT_EQ(m.p95_latency_us, collector.percentile(0.95));
+    EXPECT_EQ(m.p99_latency_us, collector.percentile(0.99));
+}
+
+TEST(MetricsCollectorTest, EmptyAndResetLatencyRangesAreZero) {
+    cppload::metrics::MetricsCollector collector;
+    auto empty = collector.snapshot();
+    EXPECT_EQ(empty.min_latency.count(), 0);
+    EXPECT_EQ(empty.max_latency.count(), 0);
+    collector.record_request(200, std::chrono::microseconds(10), 0, 0);
+    collector.reset();
+    auto reset = collector.snapshot();
+    EXPECT_EQ(reset.min_latency.count(), 0);
+    EXPECT_EQ(reset.max_latency.count(), 0);
+}
+
+TEST(MetricsCollectorTest, NegativeDurationsDoNotWrapUnsignedMetrics) {
+    cppload::metrics::MetricsCollector collector;
+    collector.record_request(200, std::chrono::microseconds(-10), 0, 0);
+    collector.record_request(200, std::chrono::microseconds(10), 0, 0);
+    auto m = collector.snapshot();
+    EXPECT_EQ(m.total_requests, 2u);
+    EXPECT_DOUBLE_EQ(m.mean_latency_us, 5.0);
+    EXPECT_EQ(m.min_latency.count(), 0);
+    EXPECT_EQ(m.max_latency.count(), 10);
+    EXPECT_EQ(collector.percentile(0.0), 0u);
+    EXPECT_EQ(collector.percentile(1.0), 10u);
+}
+
+TEST(MetricsCollectorTest, NonFinitePercentileReturnsZero) {
+    cppload::metrics::MetricsCollector collector;
+    collector.record_request(200, std::chrono::microseconds(10), 0, 0);
+    EXPECT_EQ(collector.percentile(std::numeric_limits<double>::quiet_NaN()), 0u);
+    EXPECT_EQ(collector.percentile(std::numeric_limits<double>::infinity()), 0u);
+    EXPECT_EQ(collector.percentile(-std::numeric_limits<double>::infinity()), 0u);
+    EXPECT_EQ(collector.percentile(1.0), 10u);
 }

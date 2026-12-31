@@ -1,12 +1,11 @@
 // @author ssrjkk | volley
 #include "cppload/metrics/collector.hpp"
 #include <algorithm>
+#include <cmath>
 
 namespace cppload::metrics {
 
 namespace {
-    constexpr double kP95 = 0.95;
-    constexpr double kP99 = 0.99;
     constexpr double kMinElapsedSeconds = 0.001;
     // Upper bound on samples copied out of the ring per snapshot. Snapshot()
     // is called on a timer (e.g. Prometheus, results), so the hit cost must
@@ -34,7 +33,10 @@ void MetricsCollector::record_request(uint16_t status_code,
     total_bytes_sent_.fetch_add(bytes_sent, std::memory_order_relaxed);
     total_bytes_received_.fetch_add(bytes_received, std::memory_order_relaxed);
 
-    cumulative_latency_us_.fetch_add(latency.count(), std::memory_order_relaxed);
+    // Negative durations cannot represent elapsed latency. Clamp consistently
+    // with the sharded collector before converting to unsigned aggregates.
+    const auto lat_val = std::max(std::chrono::microseconds::rep{0}, latency.count());
+    cumulative_latency_us_.fetch_add(static_cast<uint64_t>(lat_val), std::memory_order_relaxed);
 
     if (status_code >= 200 && status_code < 400) {
         successful_requests_.fetch_add(1, std::memory_order_relaxed);
@@ -42,7 +44,6 @@ void MetricsCollector::record_request(uint16_t status_code,
         failed_requests_.fetch_add(1, std::memory_order_relaxed);
     }
 
-    auto lat_val = latency.count();
     auto min_curr = min_latency_us_.load(std::memory_order_relaxed);
     while (lat_val < min_curr &&
            !min_latency_us_.compare_exchange_weak(min_curr, lat_val,
@@ -103,10 +104,15 @@ RequestMetrics MetricsCollector::snapshot() const {
         m.mean_latency_us = static_cast<double>(cum_lat) / static_cast<double>(m.total_requests);
     }
 
-    m.min_latency = std::chrono::microseconds(
-        min_latency_us_.load(std::memory_order_relaxed));
-    m.max_latency = std::chrono::microseconds(
-        max_latency_us_.load(std::memory_order_relaxed));
+    if (m.total_requests == 0) {
+        m.min_latency = std::chrono::microseconds::zero();
+        m.max_latency = std::chrono::microseconds::zero();
+    } else {
+        m.min_latency = std::chrono::microseconds(
+            min_latency_us_.load(std::memory_order_relaxed));
+        m.max_latency = std::chrono::microseconds(
+            max_latency_us_.load(std::memory_order_relaxed));
+    }
 
     // Read-only: the ring is not consumed, so consecutive snapshots keep
     // returning the same buffered samples and never zero out p95/p99.
@@ -115,10 +121,9 @@ RequestMetrics MetricsCollector::snapshot() const {
         // Nth_element partitions instead of fully sorting: for latency
         // histograms we only need two order statistics, and the first pass
         // also bounds the second (p95 index lies inside [0, p99_idx)).
-        auto p95_idx = static_cast<std::ptrdiff_t>(sorted.size() * kP95);
-        auto p99_idx = static_cast<std::ptrdiff_t>(sorted.size() * kP99);
-        p95_idx = std::min(p95_idx, static_cast<std::ptrdiff_t>(sorted.size()) - 1);
-        p99_idx = std::min(p99_idx, static_cast<std::ptrdiff_t>(sorted.size()) - 1);
+        // Nearest-rank definition, matching the sharded and Python collectors.
+        auto p95_idx = static_cast<std::ptrdiff_t>((sorted.size() * 95 + 99) / 100 - 1);
+        auto p99_idx = static_cast<std::ptrdiff_t>((sorted.size() * 99 + 99) / 100 - 1);
         if (p99_idx > p95_idx) {
             std::nth_element(sorted.begin(), sorted.begin() + p99_idx, sorted.end());
             std::nth_element(sorted.begin(), sorted.begin() + p95_idx,
@@ -179,12 +184,13 @@ double MetricsCollector::error_rate() const {
 }
 
 uint64_t MetricsCollector::percentile(double p) const {
-    if (p < 0.0 || p > 1.0) return 0;
+    if (!std::isfinite(p) || p < 0.0 || p > 1.0) return 0;
 
     auto samples = collect_ring_samples();
     if (samples.empty()) return 0;
-    auto idx = static_cast<std::ptrdiff_t>(samples.size() * p);
-    idx = std::min(idx, static_cast<std::ptrdiff_t>(samples.size()) - 1);
+    // p == 0 is the minimum; otherwise use the one-based nearest rank.
+    auto idx = static_cast<std::ptrdiff_t>(std::ceil(samples.size() * p)) - 1;
+    idx = std::clamp(idx, std::ptrdiff_t{0}, static_cast<std::ptrdiff_t>(samples.size()) - 1);
     std::nth_element(samples.begin(), samples.begin() + idx, samples.end());
     return static_cast<uint64_t>(samples[static_cast<size_t>(idx)]);
 }

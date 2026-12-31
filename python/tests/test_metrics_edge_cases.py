@@ -67,8 +67,9 @@ class TestMetricsCollectorEdgeCases:
             collector.record_request(200, i * 1000)
 
         p95 = collector.p95_latency_us
-        # 95th percentile should be around 95000
-        assert p95 >= 94000 and p95 <= 96000
+        # Nearest rank agrees with the native sharded collector.
+        assert p95 == 95000
+        assert collector.snapshot()["p95_latency_us"] == p95
 
     def test_p99_multiple_values(self) -> None:
         """Test P99 with multiple values."""
@@ -79,8 +80,9 @@ class TestMetricsCollectorEdgeCases:
             collector.record_request(200, i * 1000)
 
         p99 = collector.p99_latency_us
-        # 99th percentile should be around 99000
-        assert p99 >= 98000 and p99 <= 100000
+        # Nearest rank agrees with the native sharded collector.
+        assert p99 == 99000
+        assert collector.snapshot()["p99_latency_us"] == p99
 
     def test_snapshot_empty(self) -> None:
         """Test snapshot with no data."""
@@ -183,3 +185,61 @@ class TestMetricsCollectorEdgeCases:
         assert collector._total_bytes_sent == 0
         assert collector._total_bytes_received == 0
         assert len(collector._latencies) == 0
+
+
+def test_aggregate_latencies_include_evicted_samples() -> None:
+    collector = MetricsCollector()
+    collector.record_request(200, 0)
+    collector.record_request(200, 1000000)
+    for _ in range(99999):
+        collector.record_request(200, 10)
+    snapshot = collector.snapshot()
+    assert snapshot["total_requests"] == 100001
+    assert snapshot["min_latency_us"] == 0
+    assert snapshot["max_latency_us"] == 1000000
+    assert snapshot["mean_latency_us"] == 1999990 / 100001
+    assert snapshot["p95_latency_us"] == 10
+    collector.reset()
+    collector.record_request(200, 15)
+    snapshot = collector.snapshot()
+    assert (
+        snapshot["min_latency_us"]
+        == snapshot["max_latency_us"]
+        == snapshot["mean_latency_us"]
+        == 15
+    )
+
+
+def test_metrics_elapsed_time_is_independent_of_wall_clock_adjustments() -> None:
+    from unittest.mock import patch
+
+    with patch("volley.core.time") as clock:
+        clock.time.return_value = 1000.0
+        clock.perf_counter.return_value = 20.0
+        collector = MetricsCollector()
+        collector.record_request(200, 25)
+        collector.record_request(200, 25)
+
+        clock.time.return_value = 500.0  # wall clock adjusted backward
+        clock.perf_counter.return_value = 21.0
+        assert collector.requests_per_second == 2.0
+        assert collector.snapshot()["requests_per_second"] == 2.0
+
+        collector.reset()
+        collector.record_request(200, 25)
+        clock.time.return_value = 5000.0  # wall clock adjusted forward
+        clock.perf_counter.return_value = 22.0
+        assert collector.requests_per_second == 1.0
+        assert collector.snapshot()["requests_per_second"] == 1.0
+
+
+def test_invalid_negative_duration_cannot_create_negative_reports() -> None:
+    collector = MetricsCollector()
+    collector.record_request(200, -10)
+    collector.record_request(200, 10)
+    snapshot = collector.snapshot()
+    assert snapshot["total_requests"] == 2
+    assert snapshot["min_latency_us"] == 0
+    assert snapshot["max_latency_us"] == 10
+    assert snapshot["mean_latency_us"] == 5
+    assert snapshot["p95_latency_us"] == 10

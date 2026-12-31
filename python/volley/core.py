@@ -2,6 +2,7 @@
 """Core Python SDK for volley"""
 
 import os
+import math
 import yaml
 import subprocess
 import json
@@ -120,7 +121,7 @@ class MetricsSnapshot(TypedDict):
 
 
 class MetricsCollector:
-    """Thread-safe HTTP request metrics collector with percentile computation."""
+    """Thread-safe aggregates and bounded nearest-rank recent-sample percentiles."""
 
     def __init__(self) -> None:
         self._total_requests = 0
@@ -128,13 +129,18 @@ class MetricsCollector:
         self._failed_requests = 0
         self._total_bytes_sent = 0
         self._total_bytes_received = 0
+        self._latency_sum_us = 0
+        self._min_latency_us = 0
+        self._max_latency_us = 0
         self._latencies: list[int] = []
         self._lock = threading.Lock()
-        self._start_time = time.time()
+        self._start_time = time.perf_counter()
 
     def record_request(
         self, status_code: int, latency_us: int, bytes_sent: int = 0, bytes_received: int = 0
     ) -> None:
+        # Elapsed durations cannot be negative; match native collectors.
+        latency_us = max(0, latency_us)
         with self._lock:
             self._total_requests += 1
             self._total_bytes_sent += bytes_sent
@@ -143,6 +149,12 @@ class MetricsCollector:
                 self._successful_requests += 1
             else:
                 self._failed_requests += 1
+            self._latency_sum_us += latency_us
+            if self._total_requests == 1:
+                self._min_latency_us = self._max_latency_us = latency_us
+            else:
+                self._min_latency_us = min(self._min_latency_us, latency_us)
+                self._max_latency_us = max(self._max_latency_us, latency_us)
             self._latencies.append(latency_us)
             if len(self._latencies) > 100000:
                 self._latencies = self._latencies[-50000:]
@@ -150,7 +162,7 @@ class MetricsCollector:
     @property
     def requests_per_second(self) -> float:
         with self._lock:
-            elapsed = time.time() - self._start_time
+            elapsed = time.perf_counter() - self._start_time
             if elapsed < 0.001:
                 return 0.0
             return self._total_requests / elapsed
@@ -168,8 +180,8 @@ class MetricsCollector:
             if not self._latencies:
                 return 0
             sorted_lats = sorted(self._latencies)
-            idx = int(len(sorted_lats) * 0.95)
-            return sorted_lats[min(idx, len(sorted_lats) - 1)]
+            idx = (len(sorted_lats) * 95 + 99) // 100 - 1
+            return sorted_lats[idx]
 
     @property
     def p99_latency_us(self) -> int:
@@ -177,23 +189,15 @@ class MetricsCollector:
             if not self._latencies:
                 return 0
             sorted_lats = sorted(self._latencies)
-            idx = int(len(sorted_lats) * 0.99)
-            return sorted_lats[min(idx, len(sorted_lats) - 1)]
+            idx = (len(sorted_lats) * 99 + 99) // 100 - 1
+            return sorted_lats[idx]
 
     def snapshot(self) -> MetricsSnapshot:
         with self._lock:
             sorted_lats = sorted(self._latencies)
-            elapsed = time.time() - self._start_time
-            p95 = (
-                sorted_lats[min(int(len(sorted_lats) * 0.95), len(sorted_lats) - 1)]
-                if sorted_lats
-                else 0
-            )
-            p99 = (
-                sorted_lats[min(int(len(sorted_lats) * 0.99), len(sorted_lats) - 1)]
-                if sorted_lats
-                else 0
-            )
+            elapsed = time.perf_counter() - self._start_time
+            p95 = sorted_lats[(len(sorted_lats) * 95 + 99) // 100 - 1] if sorted_lats else 0
+            p99 = sorted_lats[(len(sorted_lats) * 99 + 99) // 100 - 1] if sorted_lats else 0
             rps = self._total_requests / elapsed if elapsed >= 0.001 else 0.0
             error_rate = (
                 self._failed_requests / self._total_requests * 100.0
@@ -207,10 +211,10 @@ class MetricsCollector:
                 "total_bytes_sent": self._total_bytes_sent,
                 "total_bytes_received": self._total_bytes_received,
                 "mean_latency_us": (
-                    sum(self._latencies) / len(self._latencies) if self._latencies else 0
+                    self._latency_sum_us / self._total_requests if self._total_requests else 0
                 ),
-                "min_latency_us": min(self._latencies) if self._latencies else 0,
-                "max_latency_us": max(self._latencies) if self._latencies else 0,
+                "min_latency_us": self._min_latency_us,
+                "max_latency_us": self._max_latency_us,
                 "p95_latency_us": p95,
                 "p99_latency_us": p99,
                 "requests_per_second": rps,
@@ -224,18 +228,23 @@ class MetricsCollector:
             self._failed_requests = 0
             self._total_bytes_sent = 0
             self._total_bytes_received = 0
+            self._latency_sum_us = 0
+            self._min_latency_us = 0
+            self._max_latency_us = 0
             self._latencies.clear()
-            self._start_time = time.time()
+            self._start_time = time.perf_counter()
 
 
 class TokenBucket:
     """Thread-safe token bucket rate limiter."""
 
     def __init__(self, rate: float, burst: float = 0):
-        if rate <= 0:
-            raise ValueError("TokenBucket: rate must be > 0")
+        if not math.isfinite(rate) or rate <= 0:
+            raise ValueError("TokenBucket: rate must be finite and > 0")
+        if not math.isfinite(burst) or (burst != 0 and burst < 1):
+            raise ValueError("TokenBucket: explicit burst must be finite and >= 1")
         self.rate = rate
-        self.burst = burst if burst > 0 else rate
+        self.burst = burst if burst > 0 else max(rate, 1.0)
         self.tokens = self.burst
         self.last_refill = time.monotonic()
         self._lock = threading.Lock()
@@ -287,25 +296,32 @@ class HttpClient:
         headers = req.headers.copy()
 
         r = urllib.request.Request(url, data=data, headers=headers, method=req.method)
-        start = time.time()
+        start_ns = time.perf_counter_ns()
         try:
             response = urllib.request.urlopen(r, timeout=self.timeout_ms / 1000)
-            body = response.read()
-            latency = int((time.time() - start) * 1_000_000)
-            return {
-                "status_code": response.status,
-                "body": body.decode(),
-                "headers": dict(response.headers),
-                "latency_us": latency,
-            }
+            try:
+                body = response.read()
+                latency = (time.perf_counter_ns() - start_ns) // 1000
+                return {
+                    "status_code": response.status,
+                    "body": body.decode(errors="replace"),
+                    "headers": dict(response.headers),
+                    "latency_us": latency,
+                }
+            finally:
+                response.close()
         except urllib.error.HTTPError as e:
-            latency = int((time.time() - start) * 1_000_000)
-            return {
-                "status_code": e.code,
-                "body": e.read().decode(),
-                "headers": {},
-                "latency_us": latency,
-            }
+            try:
+                body = e.read()
+                latency = (time.perf_counter_ns() - start_ns) // 1000
+                return {
+                    "status_code": e.code,
+                    "body": body.decode(errors="replace"),
+                    "headers": {},
+                    "latency_us": latency,
+                }
+            finally:
+                e.close()
         except Exception as e:
             return {
                 "status_code": 0,
