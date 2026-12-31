@@ -67,9 +67,9 @@ def median_map(path):
 def load_baseline(path):
     with open(path, encoding="utf-8") as source:
         data = json.load(source)
-    if not isinstance(data, dict) or not isinstance(data.get("benchmarks", {}), dict):
+    if not isinstance(data, dict) or not isinstance(data.get("benchmarks"), dict):
         raise ValueError("baseline benchmarks must be an object")
-    return {name: _duration_ns(value, name) for name, value in data.get("benchmarks", {}).items()}
+    return {name: _duration_ns(value, name) for name, value in data["benchmarks"].items()}
 
 
 def write_baseline(path, current):
@@ -134,15 +134,18 @@ def main():
         print(f"invalid benchmark baseline: {error}", file=sys.stderr)
         return 3
 
+    if not baseline:
+        print("baseline has no benchmarks; run --save-baseline", file=sys.stderr)
+        return 2
+
     ignore = re.compile(args.ignore_regex) if args.ignore_regex else None
 
     common = [(n, current[n], baseline[n]) for n in current if n in baseline]
     if not common:
-        print(
-            "baseline has no matching benchmarks; run --save-baseline",
-            file=sys.stderr,
-        )
-        return 2
+        # Code 2 instructs CI to generate a baseline. A populated baseline
+        # from another suite must not be silently replaced.
+        print("current report has no matching benchmarks in the baseline", file=sys.stderr)
+        return 3
 
     regressions = []
     skipped = []

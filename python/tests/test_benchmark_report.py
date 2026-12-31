@@ -141,3 +141,44 @@ def test_only_slowdowns_beyond_allowed_tolerance_fail(
 ) -> None:
     result = _compare(tmp_path, current, "ns", 1_000_000, "--tolerance", tolerance)
     assert result.returncode == expected, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
+    ("document", "expected", "message"),
+    [
+        (None, 2, "not found"),
+        ({"benchmarks": {}}, 2, "no benchmarks"),
+        ({"benchmarks": {"unrelated_median": 1_000_000}}, 3, "no matching benchmarks"),
+        ({}, 3, "invalid benchmark baseline"),
+    ],
+)
+def test_only_missing_or_empty_baseline_requests_regeneration(
+    tmp_path: Path, document: dict[str, dict[str, int]] | None, expected: int, message: str
+) -> None:
+    current = tmp_path / "current.json"
+    baseline = tmp_path / "baseline.json"
+    current.write_text(
+        json.dumps(
+            [
+                {
+                    "name": "fixture_median",
+                    "run_type": "aggregate",
+                    "aggregate_name": "median",
+                    "real_time": 1_000_000,
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    if document is not None:
+        baseline.write_text(json.dumps(document), encoding="utf-8")
+    script = Path(__file__).resolve().parents[2] / "scripts" / "benchmark_compare.py"
+    result = subprocess.run(
+        [sys.executable, str(script), "--current", str(current), "--baseline", str(baseline)],
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert result.returncode == expected, result.stdout + result.stderr
+    assert "PASS:" not in result.stdout
+    assert message in result.stderr
