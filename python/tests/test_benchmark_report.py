@@ -351,3 +351,45 @@ def test_ambiguous_json_report_keys_cannot_certify_comparison(
         assert json.loads(baseline.read_text(encoding="utf-8"))["benchmarks"] == {
             "fixture_median": 1_000_000
         }
+
+
+@pytest.mark.parametrize("option", ["--baseline", "--save-baseline"])
+@pytest.mark.parametrize(
+    ("aggregate_unit", "expected"), [(None, 0), ("time", 0), ("percentage", 3), ("unknown", 3)]
+)
+def test_median_is_not_a_latency_sample_when_aggregate_unit_is_non_time(
+    tmp_path: Path, option: str, aggregate_unit: str | None, expected: int
+) -> None:
+    current = tmp_path / "current.json"
+    baseline = tmp_path / "baseline.json"
+    original = b'{"benchmarks":{"fixture_median":50}}'
+    baseline.write_bytes(original)
+    row = {
+        "name": "fixture_median",
+        "run_type": "aggregate",
+        "aggregate_name": "median",
+        "real_time": 50,
+        "time_unit": "ns",
+    }
+    if aggregate_unit is not None:
+        row["aggregate_unit"] = aggregate_unit
+    current.write_text(json.dumps({"benchmarks": [row]}), encoding="utf-8")
+    script = Path(__file__).resolve().parents[2] / "scripts" / "benchmark_compare.py"
+    result = subprocess.run(
+        [sys.executable, str(script), "--current", str(current), option, str(baseline)],
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert result.returncode == expected, result.stdout + result.stderr
+    if expected == 3:
+        assert "aggregate unit" in result.stderr
+        assert "PASS:" not in result.stdout
+        assert "baseline written" not in result.stdout
+        assert baseline.read_bytes() == original
+    elif option == "--baseline":
+        assert "PASS: 1 benchmark(s)" in result.stdout
+    else:
+        assert json.loads(baseline.read_text(encoding="utf-8"))["benchmarks"] == {
+            "fixture_median": 50
+        }

@@ -76,6 +76,11 @@ def median_map(path):
                 raise ValueError("median benchmark must have a nonempty name")
             if name in out:
                 raise ValueError(f"duplicate median benchmark {name!r}")
+            # Newer Google Benchmark reports distinguish percentage
+            # aggregates from time measurements. Legacy timing reports may
+            # omit aggregate_unit, but an explicit non-time unit is invalid.
+            if b.get("aggregate_unit", "time") != "time":
+                raise ValueError(f"{name!r}: median must have a time aggregate unit")
             # Baselines are always nanoseconds, regardless of the report unit.
             out[name] = _duration_ns(b.get("real_time"), name, b.get("time_unit", "ns"))
     return out
