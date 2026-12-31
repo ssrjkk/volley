@@ -43,9 +43,19 @@ def _duration_ns(value, name, unit="ns"):
     return duration
 
 
+def _unique_fields(pairs):
+    """Reject an ambiguous report rather than silently keeping the last value."""
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"duplicate JSON field {key!r}")
+        obj[key] = value
+    return obj
+
+
 def median_map(path):
     with open(path, encoding="utf-8") as source:
-        data = json.load(source)
+        data = json.load(source, object_pairs_hook=_unique_fields)
     # Accept either a merged list of runs or a single google/benchmark
     # document ({ "context": ..., "benchmarks": [...] }).
     if isinstance(data, dict):
@@ -73,7 +83,7 @@ def median_map(path):
 
 def load_baseline(path):
     with open(path, encoding="utf-8") as source:
-        data = json.load(source)
+        data = json.load(source, object_pairs_hook=_unique_fields)
     if not isinstance(data, dict) or not isinstance(data.get("benchmarks"), dict):
         raise ValueError("baseline benchmarks must be an object")
     return {name: _duration_ns(value, name) for name, value in data["benchmarks"].items()}

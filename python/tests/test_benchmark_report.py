@@ -301,3 +301,53 @@ def test_failed_iteration_cannot_certify_a_partial_report(
         assert "PASS:" not in result.stdout
         assert "baseline written" not in result.stdout
         assert baseline.read_bytes() == original
+
+
+@pytest.mark.parametrize(
+    ("duplicate", "option", "expected"),
+    [
+        ("current", "--baseline", 3),
+        ("current", "--save-baseline", 3),
+        ("baseline", "--baseline", 3),
+        ("none", "--baseline", 0),
+        ("none", "--save-baseline", 0),
+    ],
+)
+def test_ambiguous_json_report_keys_cannot_certify_comparison(
+    tmp_path: Path, duplicate: str, option: str, expected: int
+) -> None:
+    current = tmp_path / "current.json"
+    baseline = tmp_path / "baseline.json"
+    duration = '"real_time": 1000000'
+    baseline_duration = '"fixture_median": 1000000'
+    if duplicate == "current":
+        # Last-value JSON parsing silently hides a different sample.
+        duration = '"real_time": 2000000, ' + duration
+    if duplicate == "baseline":
+        baseline_duration = '"fixture_median": 500000, ' + baseline_duration
+    current.write_text(
+        '[{"name":"fixture_median","run_type":"aggregate",'
+        '"aggregate_name":"median",' + duration + "}]",
+        encoding="utf-8",
+    )
+    original = ('{"benchmarks":{' + baseline_duration + "}}").encode("utf-8")
+    baseline.write_bytes(original)
+    script = Path(__file__).resolve().parents[2] / "scripts" / "benchmark_compare.py"
+    result = subprocess.run(
+        [sys.executable, str(script), "--current", str(current), option, str(baseline)],
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert result.returncode == expected, result.stdout + result.stderr
+    if expected != 0:
+        assert "duplicate" in result.stderr
+        assert "PASS:" not in result.stdout
+        assert "baseline written" not in result.stdout
+        assert baseline.read_bytes() == original
+    elif option == "--baseline":
+        assert "PASS: 1 benchmark(s)" in result.stdout
+    else:
+        assert json.loads(baseline.read_text(encoding="utf-8"))["benchmarks"] == {
+            "fixture_median": 1_000_000
+        }
