@@ -8,7 +8,13 @@ import sys
 import pytest
 
 
-def _compare(tmp_path, current_value, unit="ns", baseline_value=1_000_000, *extra_args):
+def _compare(
+    tmp_path: Path,
+    current_value: float | str,
+    unit: str = "ns",
+    baseline_value: float = 1_000_000,
+    *extra_args: str,
+) -> subprocess.CompletedProcess[str]:
     current = tmp_path / "current.json"
     baseline = tmp_path / "baseline.json"
     current.write_text(
@@ -49,36 +55,36 @@ def _compare(tmp_path, current_value, unit="ns", baseline_value=1_000_000, *extr
     )
 
 
-def test_current_milliseconds_are_compared_as_nanoseconds(tmp_path):
+def test_current_milliseconds_are_compared_as_nanoseconds(tmp_path: Path) -> None:
     result = _compare(tmp_path, 2, "ms")
     assert result.returncode == 1, result.stdout + result.stderr
     assert "REGRESS" in result.stdout
 
 
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), 0, -1, True, "invalid"])
-def test_invalid_duration_fails_the_report(tmp_path, value):
+def test_invalid_duration_fails_the_report(tmp_path: Path, value: float | str) -> None:
     result = _compare(tmp_path, value)
     assert result.returncode == 3, result.stdout + result.stderr
     assert "invalid" in result.stderr.lower()
 
 
-def test_unknown_time_unit_is_not_silently_accepted(tmp_path):
+def test_unknown_time_unit_is_not_silently_accepted(tmp_path: Path) -> None:
     result = _compare(tmp_path, 1, "bogus")
     assert result.returncode == 3, result.stdout + result.stderr
 
 
-def test_valid_microseconds_equal_nanosecond_baseline(tmp_path):
+def test_valid_microseconds_equal_nanosecond_baseline(tmp_path: Path) -> None:
     result = _compare(tmp_path, 1000, "us")
     assert result.returncode == 0, result.stdout + result.stderr
     assert "PASS: 1 benchmark(s)" in result.stdout
 
 
-def test_invalid_baseline_value_fails_the_report(tmp_path):
+def test_invalid_baseline_value_fails_the_report(tmp_path: Path) -> None:
     result = _compare(tmp_path, 1_000_000, baseline_value=float("nan"))
     assert result.returncode == 3, result.stdout + result.stderr
 
 
-def test_save_baseline_normalizes_milliseconds(tmp_path):
+def test_save_baseline_normalizes_milliseconds(tmp_path: Path) -> None:
     current = tmp_path / "current.json"
     baseline = tmp_path / "baseline.json"
     current.write_text(
@@ -108,7 +114,7 @@ def test_save_baseline_normalizes_milliseconds(tmp_path):
     }
 
 
-def test_no_eligible_comparisons_does_not_report_pass(tmp_path):
+def test_no_eligible_comparisons_does_not_report_pass(tmp_path: Path) -> None:
     result = _compare(tmp_path, 1, "ns", baseline_value=1)
     assert result.returncode == 3, result.stdout + result.stderr
     assert "no comparable" in result.stderr.lower()
@@ -117,7 +123,9 @@ def test_no_eligible_comparisons_does_not_report_pass(tmp_path):
 
 @pytest.mark.parametrize("option", ["--min-ns", "--tolerance"])
 @pytest.mark.parametrize("invalid", ["nan", "inf", "-1"])
-def test_invalid_threshold_is_not_a_passing_report(tmp_path, option, invalid):
+def test_invalid_threshold_is_not_a_passing_report(
+    tmp_path: Path, option: str, invalid: str
+) -> None:
     result = _compare(tmp_path, 2_000_000, "ns", 1_000_000, option, invalid)
     assert result.returncode != 0, result.stdout + result.stderr
     assert "PASS:" not in result.stdout
@@ -128,6 +136,8 @@ def test_invalid_threshold_is_not_a_passing_report(tmp_path, option, invalid):
     ("current", "tolerance", "expected"),
     [(1_000_000, "0", 0), (1_150_000, "15", 0), (1_150_001, "15", 1)],
 )
-def test_only_slowdowns_beyond_allowed_tolerance_fail(tmp_path, current, tolerance, expected):
+def test_only_slowdowns_beyond_allowed_tolerance_fail(
+    tmp_path: Path, current: int, tolerance: str, expected: int
+) -> None:
     result = _compare(tmp_path, current, "ns", 1_000_000, "--tolerance", tolerance)
     assert result.returncode == expected, result.stdout + result.stderr
