@@ -177,6 +177,28 @@ def test_invalid_threshold_is_not_a_passing_report(
 
 
 @pytest.mark.parametrize(
+    ("arguments", "diagnostic"),
+    [
+        (["--min-ns", "-1"], "finite and nonnegative"),
+        (["--tolerance", "invalid"], "--tolerance"),
+        (["--min-typo", "1"], "unrecognized arguments"),
+        (["--ignore-regex", "["], "--ignore-regex"),
+    ],
+)
+def test_invalid_cli_options_never_request_baseline_regeneration_or_report_regression(
+    tmp_path: Path, arguments: list[str], diagnostic: str
+) -> None:
+    result = _compare(tmp_path, 1_000_000, "ns", 1_000_000, *arguments)
+    # The CI caller interprets 2 as permission to regenerate its baseline.
+    # Exit 1 is reserved for an actual measured regression.
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert diagnostic in result.stderr
+    assert "Traceback" not in result.stderr
+    assert "PASS:" not in result.stdout
+    assert "REGRESS" not in result.stdout
+
+
+@pytest.mark.parametrize(
     ("current", "tolerance", "expected"),
     [(1_000_000, "0", 0), (1_150_000, "15", 0), (1_150_001, "15", 1)],
 )

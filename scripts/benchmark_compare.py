@@ -14,7 +14,7 @@ Exit codes:
   0  no regressions
   1  at least one benchmark regressed beyond tolerance
   2  baseline missing/empty (run --save-baseline to create one)
-  3  invalid or unreadable data, failed baseline write, or no comparable results
+  3  invalid arguments/data, failed baseline write, or no comparable results
 """
 
 import argparse
@@ -25,6 +25,7 @@ import sys
 from pathlib import Path
 from shutil import copymode
 from tempfile import TemporaryDirectory
+from typing import NoReturn
 
 _UNIT_TO_NS = {"ns": 1.0, "us": 1_000.0, "ms": 1_000_000.0, "s": 1_000_000_000.0}
 
@@ -112,8 +113,15 @@ def write_baseline(path, current):
         staged.replace(destination)
 
 
+class _ReportParser(argparse.ArgumentParser):
+    def error(self, message: str) -> NoReturn:
+        # Exit 2 tells automation to regenerate the baseline, not to fix the command.
+        self.print_usage(sys.stderr)
+        self.exit(3, f"{self.prog}: error: {message}\n")
+
+
 def main():
-    ap = argparse.ArgumentParser(description=__doc__)
+    ap = _ReportParser(description=__doc__)
     ap.add_argument("--current", required=True, help="google/benchmark JSON output")
     ap.add_argument("--baseline", help="path to baseline JSON")
     ap.add_argument(
@@ -137,6 +145,11 @@ def main():
     for option, value in (("--tolerance", args.tolerance), ("--min-ns", args.min_ns)):
         if not math.isfinite(value) or value < 0:
             ap.error(f"{option} must be finite and nonnegative")
+
+    try:
+        ignore = re.compile(args.ignore_regex) if args.ignore_regex else None
+    except (re.error, OverflowError) as error:
+        ap.error(f"invalid --ignore-regex: {error}")
 
     try:
         current = median_map(args.current)
@@ -176,8 +189,6 @@ def main():
     if not baseline:
         print("baseline has no benchmarks; run --save-baseline", file=sys.stderr)
         return 2
-
-    ignore = re.compile(args.ignore_regex) if args.ignore_regex else None
 
     common = [(n, current[n], baseline[n]) for n in current if n in baseline]
     if not common:
