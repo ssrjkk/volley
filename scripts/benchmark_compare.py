@@ -149,6 +149,11 @@ def main():
 
     if args.save_baseline:
         try:
+            # The compact baseline drops run context and per-sample details.
+            # Do not publish it over the source report through a path alias.
+            if Path(args.current).resolve() == Path(args.save_baseline).resolve():
+                print("baseline destination is the current report", file=sys.stderr)
+                return 3
             write_baseline(args.save_baseline, current)
         except OSError as error:
             print(f"could not save benchmark baseline: {error}", file=sys.stderr)
