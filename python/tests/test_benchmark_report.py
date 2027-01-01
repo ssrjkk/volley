@@ -116,6 +116,48 @@ def test_save_baseline_normalizes_milliseconds(tmp_path: Path) -> None:
     }
 
 
+@pytest.mark.parametrize("spell_alias", [False, True])
+def test_save_baseline_preserves_source_report_on_path_collision(
+    tmp_path: Path, spell_alias: bool
+) -> None:
+    script = Path(__file__).resolve().parents[2] / "scripts" / "benchmark_compare.py"
+    source = tmp_path / "run.json"
+    original = json.dumps(
+        {
+            "context": {"label": "preserve raw run details"},
+            "benchmarks": [
+                {
+                    "name": "fixture_median",
+                    "run_type": "aggregate",
+                    "aggregate_name": "median",
+                    "real_time": 5,
+                    "time_unit": "ms",
+                    "iterations": 3,
+                }
+            ],
+        }
+    ).encode()
+    source.write_bytes(original)
+    (tmp_path / "subdir").mkdir()
+    destination = tmp_path / "subdir" / ".." / source.name if spell_alias else source
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(script),
+            "--current",
+            str(source),
+            "--save-baseline",
+            str(destination),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert "destination is the current report" in result.stderr
+    assert source.read_bytes() == original
+
+
 def test_no_eligible_comparisons_does_not_report_pass(tmp_path: Path) -> None:
     result = _compare(tmp_path, 1, "ns", baseline_value=1)
     assert result.returncode == 3, result.stdout + result.stderr
@@ -132,6 +174,28 @@ def test_invalid_threshold_is_not_a_passing_report(
     assert result.returncode != 0, result.stdout + result.stderr
     assert "PASS:" not in result.stdout
     assert "finite" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("arguments", "diagnostic"),
+    [
+        (["--min-ns", "-1"], "finite and nonnegative"),
+        (["--tolerance", "invalid"], "--tolerance"),
+        (["--min-typo", "1"], "unrecognized arguments"),
+        (["--ignore-regex", "["], "--ignore-regex"),
+    ],
+)
+def test_invalid_cli_options_never_request_baseline_regeneration_or_report_regression(
+    tmp_path: Path, arguments: list[str], diagnostic: str
+) -> None:
+    result = _compare(tmp_path, 1_000_000, "ns", 1_000_000, *arguments)
+    # The CI caller interprets 2 as permission to regenerate its baseline.
+    # Exit 1 is reserved for an actual measured regression.
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert diagnostic in result.stderr
+    assert "Traceback" not in result.stderr
+    assert "PASS:" not in result.stdout
+    assert "REGRESS" not in result.stdout
 
 
 @pytest.mark.parametrize(
